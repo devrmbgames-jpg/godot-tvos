@@ -129,6 +129,14 @@ def link_smoke_test(archive, sdk, arch):
         "MediaPlayer",
     )
     with tempfile.TemporaryDirectory(prefix="godot-ios-link-") as temporary:
+        # The exporter writes these app-owned C++ hooks into dummy.cpp
+        # (platform/iphone/export/export.cpp). Match an export with no plugins;
+        # the stubs belong only to this temporary executable, never the archive.
+        plugin_hooks = Path(temporary) / "dummy.cpp"
+        plugin_hooks.write_text(
+            "void godot_ios_plugins_initialize() {}\nvoid godot_ios_plugins_deinitialize() {}\n",
+            encoding="utf-8",
+        )
         args = [
             "xcrun",
             "--sdk",
@@ -141,6 +149,7 @@ def link_smoke_test(archive, sdk, arch):
             minimum + MIN_IOS,
             "-Wl,-u,_main",
             "-ObjC",
+            str(plugin_hooks),
             str(archive),
             "-lz",
             "-liconv",
