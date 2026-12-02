@@ -1,0 +1,145 @@
+name: iOS XCFrameworks
+
+on:
+  push:
+    branches: [freature/custom-godot-3-ios]
+  pull_request:
+    branches: [freature/custom-godot-3-ios]
+    paths:
+      - .github/workflows/ios_xcframework.yml
+      - misc/scripts/build_ios_xcframework.*
+      - platform/iphone/**
+      - core/**
+      - drivers/**
+      - main/**
+      - modules/**
+      - scene/**
+      - servers/**
+      - thirdparty/**
+      - '**/SCsub'
+      - SConstruct
+      - '*.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-xcframework-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  PYTHONUNBUFFERED: '1'
+  IOS_BUILD_JOBS: '4'
+
+jobs:
+  touch-regressions:
+    name: Touch sequence regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test production touch tracker
+        run: bash platform/iphone/tests/run_touch_tracker_tests.sh
+
+  input-regressions:
+    name: Engine input lifecycle regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install build dependency
+        run: python3 -m pip install SCons==4.7.0
+      - name: Build headless engine for input tests
+        run: >-
+          python3 -m SCons platform=server tools=no target=release_debug
+          debug_symbols=no werror=no modules_enabled_by_default=no
+          module_gdscript_enabled=yes disable_3d=yes -j4
+      - name: Test real engine button, touch-to-mouse and drag/drop cancellation
+        run: >-
+          bin/godot_server.x11.opt.debug.64
+          --path platform/iphone/tests/input_lifecycle
+          --script test_input_lifecycle.gd
+
+  build:
+    name: Build ${{ matrix.id }} (debug + release)
+    needs: touch-regressions
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: device-arm64
+            platform: device
+            arch: arm64
+          - id: simulator-arm64
+            platform: simulator
+            arch: arm64
+          - id: simulator-x86_64
+            platform: simulator
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install build dependency
+        run: python3 -m pip install SCons==4.7.0
+      - name: Check selected Xcode and SDKs
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - name: Test Objective-C++ ARC touch ownership
+        if: matrix.id == 'device-arm64'
+        run: bash platform/iphone/tests/run_touch_tracker_tests.sh
+      - name: Build and verify static libraries
+        run: bash misc/scripts/build_ios_xcframework.sh build '${{ matrix.platform }}' '${{ matrix.arch }}'
+      - name: Upload validated slice
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: godot-ios-slice-${{ matrix.id }}
+          path: bin/ios-xcframework/slices/godot-ios-slice-${{ matrix.id }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package verified XCFrameworks
+    needs: [build, input-regressions]
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Download all three slices
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: godot-ios-slice-*
+          path: bin/ios-xcframework/slices
+      - name: Create and verify XCFrameworks
+        run: bash misc/scripts/build_ios_xcframework.sh package
+      - name: Upload XCFramework bundle and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: godot-ios-xcframeworks
+          path: |
+            bin/ios-xcframework/Godot-3.6.3-iOS-XCFrameworks.zip
+            bin/ios-xcframework/Godot-3.6.3-iOS-XCFrameworks.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

@@ -31,6 +31,7 @@
 #import "godot_view.h"
 
 #include "core/project_settings.h"
+#include "iphone_touch_tracker.h"
 #include "os_iphone.h"
 #include "servers/audio_server.h"
 
@@ -45,10 +46,11 @@
 static const int max_touches = 32;
 
 @interface GodotView () {
-	UITouch *godot_touches[max_touches];
+	IPhoneTouchTracker<UITouch *, max_touches> touch_tracker;
 }
 
 @property(assign, nonatomic) BOOL isActive;
+@property(assign, nonatomic) BOOL hasFinishedInputSetup;
 
 // CADisplayLink available on 3.1+ synchronizes the animation timer & drawing with the refresh rate of the display, only supports animation intervals of 1/60 1/30 & 1/15
 @property(strong, nonatomic) CADisplayLink *displayLink;
@@ -136,8 +138,6 @@ static const int max_touches = 32;
 - (void)godot_commonInit {
 	self.contentScaleFactor = [UIScreen mainScreen].nativeScale;
 
-	[self initTouches];
-
 	self.multipleTouchEnabled = YES;
 
 	// Configure and start accelerometer
@@ -179,6 +179,7 @@ static const int max_touches = 32;
 
 - (void)stopRendering {
 	if (!self.isActive) {
+		[self cancelAllTouches:NO];
 		return;
 	}
 
@@ -194,7 +195,7 @@ static const int max_touches = 32;
 		self.animationTimer = nil;
 	}
 
-	[self clearTouches];
+	[self cancelAllTouches:YES];
 }
 
 // Updates the OpenGL view when the timer fires
@@ -215,6 +216,10 @@ static const int max_touches = 32;
 		// We are good to go, resume the CADisplayLink
 		[self.displayLink setPaused:NO];
 	}
+	// Processing UIKit events above can pause or terminate the engine.
+	if (!self.isActive) {
+		return;
+	}
 
 	[self.renderingLayer startRenderDisplayLayer];
 
@@ -232,6 +237,10 @@ static const int max_touches = 32;
 		if (!delegateFinishedSetup) {
 			return;
 		}
+	}
+	self.hasFinishedInputSetup = YES;
+	if (!self.isActive) {
+		return;
 	}
 
 	[self handleMotion];
@@ -274,57 +283,56 @@ static const int max_touches = 32;
 
 // MARK: Touches
 
-- (void)initTouches {
-	for (int i = 0; i < max_touches; i++) {
-		godot_touches[i] = NULL;
-	}
+- (BOOL)canProcessInput {
+	OSIPhone *os = OSIPhone::get_singleton();
+	return self.isActive && self.hasFinishedInputSetup && os && os->is_input_ready();
 }
 
-- (int)getTouchIDForTouch:(UITouch *)p_touch {
-	int first = -1;
+- (void)cancelAllTouches:(BOOL)flushPendingInput {
+	UITouch *cancelled_touches[max_touches] = {};
 	for (int i = 0; i < max_touches; i++) {
-		if (first == -1 && godot_touches[i] == NULL) {
-			first = i;
-			continue;
-		}
-		if (godot_touches[i] == p_touch) {
-			return i;
-		}
+		cancelled_touches[i] = touch_tracker.take(i);
 	}
 
-	if (first != -1) {
-		godot_touches[first] = p_touch;
-		return first;
-	}
-
-	return -1;
-}
-
-- (int)removeTouch:(UITouch *)p_touch {
-	int remaining = 0;
+	// Clear every slot before dispatching: input callbacks can stop the view again.
+	bool sent_cancellation = false;
 	for (int i = 0; i < max_touches; i++) {
-		if (godot_touches[i] == NULL) {
+		UITouch *touch = cancelled_touches[i];
+		if (!touch) {
 			continue;
 		}
-		if (godot_touches[i] == p_touch) {
-			godot_touches[i] = NULL;
+		OSIPhone *os = OSIPhone::get_singleton();
+		if (!os || !os->is_input_ready()) {
+			break;
+		}
+		if (touch.type == UITouchTypeStylus) {
+			os->pencil_cancelled(i);
 		} else {
-			++remaining;
+			os->touches_cancelled(i);
 		}
+		sent_cancellation = true;
 	}
-	return remaining;
-}
 
-- (void)clearTouches {
-	for (int i = 0; i < max_touches; i++) {
-		godot_touches[i] = NULL;
+	// No more frames may run while paused. Flush both queued presses and cancels
+	// in order, so InputDefault also releases its emulated mouse button.
+	OSIPhone *os = OSIPhone::get_singleton();
+	if ((flushPendingInput || sent_cancellation) && os && os->is_input_ready()) {
+		os->flush_input_events();
 	}
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
-		int tid = [self getTouchIDForTouch:touch];
-		ERR_FAIL_COND(tid == -1);
+		if (![self canProcessInput]) {
+			return;
+		}
+		if (touch.type != UITouchTypeStylus && GLOBAL_DEF("debug/disable_touch", false)) {
+			continue;
+		}
+		int tid = touch_tracker.begin(touch, true);
+		if (tid == -1) {
+			continue;
+		}
 		CGPoint touchPoint = [touch locationInView:self];
 
 		if (touch.type == UITouchTypeStylus) {
@@ -337,8 +345,13 @@ static const int max_touches = 32;
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
-		int tid = [self getTouchIDForTouch:touch];
-		ERR_FAIL_COND(tid == -1);
+		if (![self canProcessInput]) {
+			return;
+		}
+		int tid = touch_tracker.find(touch);
+		if (tid == -1) {
+			continue;
+		}
 		CGPoint touchPoint = [touch locationInView:self];
 		CGPoint prev_point = [touch previousLocationInView:self];
 		CGFloat force = touch.force;
@@ -353,32 +366,41 @@ static const int max_touches = 32;
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
-		int tid = [self getTouchIDForTouch:touch];
-		ERR_FAIL_COND(tid == -1);
-		[self removeTouch:touch];
-
+		int tid = touch_tracker.remove(touch);
+		if (tid == -1) {
+			continue;
+		}
+		OSIPhone *os = OSIPhone::get_singleton();
+		if (!os || !os->is_input_ready()) {
+			continue;
+		}
 		CGPoint touchPoint = [touch locationInView:self];
 
 		if (touch.type == UITouchTypeStylus) {
-			OSIPhone::get_singleton()->pencil_press(tid, touchPoint.x * self.contentScaleFactor, touchPoint.y * self.contentScaleFactor, false, false);
+			os->pencil_press(tid, touchPoint.x * self.contentScaleFactor, touchPoint.y * self.contentScaleFactor, false, false);
 		} else {
-			OSIPhone::get_singleton()->touch_press(tid, touchPoint.x * self.contentScaleFactor, touchPoint.y * self.contentScaleFactor, false, false);
+			os->touch_press(tid, touchPoint.x * self.contentScaleFactor, touchPoint.y * self.contentScaleFactor, false, false);
 		}
 	}
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
-		int tid = [self getTouchIDForTouch:touch];
-		ERR_FAIL_COND(tid == -1);
+		int tid = touch_tracker.remove(touch);
+		if (tid == -1) {
+			continue;
+		}
+		OSIPhone *os = OSIPhone::get_singleton();
+		if (!os || !os->is_input_ready()) {
+			continue;
+		}
 
 		if (touch.type == UITouchTypeStylus) {
-			OSIPhone::get_singleton()->pencil_cancelled(tid);
+			os->pencil_cancelled(tid);
 		} else {
-			OSIPhone::get_singleton()->touches_cancelled(tid);
+			os->touches_cancelled(tid);
 		}
 	}
-	[self clearTouches];
 }
 
 // MARK: Motion

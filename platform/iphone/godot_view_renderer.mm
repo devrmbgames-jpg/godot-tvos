@@ -47,6 +47,10 @@
 @property(assign, nonatomic) BOOL hasFinishedProjectDataSetup;
 @property(assign, nonatomic) BOOL hasStartedMain;
 @property(assign, nonatomic) BOOL hasFinishedSetup;
+@property(assign, nonatomic) BOOL setupInProgress;
+@property(assign, nonatomic) BOOL setupFailed;
+
+- (Error)setupProjectData;
 
 @end
 
@@ -56,19 +60,39 @@
 	if (self.hasFinishedSetup) {
 		return NO;
 	}
+	if (self.setupInProgress || self.setupFailed) {
+		return YES;
+	}
 
 	if (!OS::get_singleton()) {
-		exit(0);
+		self.setupFailed = YES;
+		ERR_PRINT("Cannot initialize the iOS view without an OS instance.");
+		return YES;
 	}
 
 	if (!self.hasFinishedProjectDataSetup) {
-		[self setupProjectData];
+		self.setupInProgress = YES;
+		Error err = [self setupProjectData];
+		self.setupInProgress = NO;
+		if (err != OK) {
+			self.setupFailed = YES;
+			ERR_PRINT("Failed to initialize the iOS engine.");
+			return YES;
+		}
+		self.hasFinishedProjectDataSetup = YES;
 		return YES;
 	}
 
 	if (!self.hasStartedMain) {
+		self.setupInProgress = YES;
+		bool started = OSIPhone::get_singleton()->start();
+		self.setupInProgress = NO;
+		if (!started) {
+			self.setupFailed = YES;
+			ERR_PRINT("Failed to start the iOS main loop.");
+			return YES;
+		}
 		self.hasStartedMain = YES;
-		OSIPhone::get_singleton()->start();
 		return YES;
 	}
 
@@ -77,10 +101,11 @@
 	return NO;
 }
 
-- (void)setupProjectData {
-	self.hasFinishedProjectDataSetup = YES;
-
-	Main::setup2();
+- (Error)setupProjectData {
+	Error err = Main::setup2();
+	if (err != OK) {
+		return err;
+	}
 
 	// this might be necessary before here
 	NSDictionary *dict = [[NSBundle mainBundle] infoDictionary];
@@ -104,6 +129,7 @@
 		};
 		// do stuff
 	}
+	return OK;
 }
 
 - (void)renderOnView:(UIView *)view {

@@ -159,11 +159,30 @@ int OSIPhone::get_current_video_driver() const {
 	return video_driver_index;
 }
 
-void OSIPhone::start() {
-	Main::start();
+bool OSIPhone::start() {
+	if (input_ready) {
+		return true;
+	}
+	ERR_FAIL_NULL_V(input, false);
+	if (!Main::start() || !main_loop) {
+		return false;
+	}
+
+	input_ready = true;
 
 	if (joypad_iphone) {
 		joypad_iphone->start_processing();
+	}
+	return true;
+}
+
+bool OSIPhone::is_input_ready() const {
+	return input_ready && input != nullptr;
+}
+
+void OSIPhone::flush_input_events() {
+	if (is_input_ready()) {
+		input->flush_buffered_events();
 	}
 }
 
@@ -254,7 +273,7 @@ void OSIPhone::set_main_loop(MainLoop *p_main_loop) {
 };
 
 bool OSIPhone::iterate() {
-	if (!main_loop) {
+	if (!is_input_ready() || !main_loop) {
 		return true;
 	}
 
@@ -264,6 +283,10 @@ bool OSIPhone::iterate() {
 };
 
 void OSIPhone::key(uint32_t p_key, bool p_pressed) {
+	if (!is_input_ready()) {
+		return;
+	}
+
 	Ref<InputEventKey> ev;
 	ev.instance();
 	ev->set_echo(false);
@@ -275,6 +298,10 @@ void OSIPhone::key(uint32_t p_key, bool p_pressed) {
 };
 
 void OSIPhone::pencil_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_doubleclick) {
+	if (!is_input_ready()) {
+		return;
+	}
+
 	Ref<InputEventMouseButton> ev;
 	ev.instance();
 	ev->set_button_index(1);
@@ -286,6 +313,10 @@ void OSIPhone::pencil_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_
 };
 
 void OSIPhone::pencil_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y, float p_force) {
+	if (!is_input_ready()) {
+		return;
+	}
+
 	Ref<InputEventMouseMotion> ev;
 	ev.instance();
 	ev->set_pressure(p_force);
@@ -296,11 +327,26 @@ void OSIPhone::pencil_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p
 };
 
 void OSIPhone::pencil_cancelled(int p_idx) {
-	pencil_press(p_idx, -1, -1, false, false);
+	if (!is_input_ready()) {
+		return;
+	}
+
+	Ref<InputEventMouseButton> ev;
+	ev.instance();
+	ev->set_button_index(1);
+	ev->set_pressed(false);
+	ev->set_canceled(true);
+	ev->set_position(Vector2(-1, -1));
+	ev->set_global_position(Vector2(-1, -1));
+	perform_event(ev);
 }
 
 void OSIPhone::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_doubleclick) {
-	if (GLOBAL_DEF("debug/disable_touch", false)) {
+	if (!is_input_ready()) {
+		return;
+	}
+	// An accepted press must still receive its release if touch input is disabled later.
+	if (p_pressed && GLOBAL_DEF("debug/disable_touch", false)) {
 		return;
 	}
 
@@ -315,6 +361,9 @@ void OSIPhone::touch_press(int p_idx, int p_x, int p_y, bool p_pressed, bool p_d
 };
 
 void OSIPhone::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_y) {
+	if (!is_input_ready()) {
+		return;
+	}
 	if (GLOBAL_DEF("debug/disable_touch", false)) {
 		return;
 	}
@@ -328,49 +377,93 @@ void OSIPhone::touch_drag(int p_idx, int p_prev_x, int p_prev_y, int p_x, int p_
 }
 
 void OSIPhone::perform_event(const Ref<InputEvent> &p_event) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->parse_input_event(p_event);
 }
 
 void OSIPhone::touches_cancelled(int p_idx) {
-	touch_press(p_idx, -1, -1, false, false);
+	if (!is_input_ready()) {
+		return;
+	}
+
+	Ref<InputEventScreenTouch> ev;
+	ev.instance();
+	ev->set_index(p_idx);
+	ev->set_pressed(false);
+	ev->set_canceled(true);
+	ev->set_position(Vector2(-1, -1));
+	perform_event(ev);
 }
 
 static const float ACCEL_RANGE = 1;
 
 void OSIPhone::update_gravity(float p_x, float p_y, float p_z) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->set_gravity(Vector3(p_x, p_y, p_z));
 };
 
 void OSIPhone::update_accelerometer(float p_x, float p_y, float p_z) {
+	if (!is_input_ready()) {
+		return;
+	}
 	// Found out the Z should not be negated! Pass as is!
 	input->set_accelerometer(Vector3(p_x / (float)ACCEL_RANGE, p_y / (float)ACCEL_RANGE, p_z / (float)ACCEL_RANGE));
 };
 
 void OSIPhone::update_magnetometer(float p_x, float p_y, float p_z) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->set_magnetometer(Vector3(p_x, p_y, p_z));
 };
 
 void OSIPhone::update_gyroscope(float p_x, float p_y, float p_z) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->set_gyroscope(Vector3(p_x, p_y, p_z));
 };
 
 int OSIPhone::get_unused_joy_id() {
+	if (!is_input_ready()) {
+		return -1;
+	}
 	return input->get_unused_joy_id();
 };
 
 void OSIPhone::joy_connection_changed(int p_idx, bool p_connected, String p_name) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->joy_connection_changed(p_idx, p_connected, p_name);
 };
 
 void OSIPhone::joy_button(int p_device, int p_button, bool p_pressed) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->joy_button(p_device, p_button, p_pressed);
 };
 
 void OSIPhone::joy_axis(int p_device, int p_axis, float p_value) {
+	if (!is_input_ready()) {
+		return;
+	}
 	input->joy_axis(p_device, p_axis, p_value);
 };
 
 void OSIPhone::delete_main_loop() {
+	// Main::cleanup() reaches this before finalize(). Stop callbacks before either is destroyed.
+	input_ready = false;
+	[AppDelegate.viewController.godotView stopRendering];
+	if (input) {
+		input->set_main_loop(nullptr);
+	}
+
 	if (main_loop) {
 		main_loop->finish();
 		memdelete(main_loop);
@@ -384,18 +477,24 @@ void OSIPhone::finalize() {
 
 	if (joypad_iphone) {
 		memdelete(joypad_iphone);
+		joypad_iphone = nullptr;
 	}
 
 	if (input) {
 		memdelete(input);
+		input = nullptr;
 	}
 
 	if (ios) {
 		memdelete(ios);
+		ios = nullptr;
 	}
 
-	visual_server->finish();
-	memdelete(visual_server);
+	if (visual_server) {
+		visual_server->finish();
+		memdelete(visual_server);
+		visual_server = nullptr;
+	}
 	//	memdelete(rasterizer);
 }
 
@@ -805,10 +904,6 @@ OSIPhone::OSIPhone(String p_data_dir, String p_cache_dir) {
 	ios_init_callbacks_count = 0;
 	ios_init_callbacks_capacity = 0;
 
-	main_loop = NULL;
-	visual_server = NULL;
-	offscreen_gl_context = NULL;
-
 	// can't call set_data_dir from here, since it requires DirAccess
 	// which is initialized in initialize_core
 	data_dir = p_data_dir;
@@ -832,11 +927,12 @@ void OSIPhone::on_focus_out() {
 	if (is_focused) {
 		is_focused = false;
 
+		// Stop accepting touches and queue cancellations before focus notifications.
+		[AppDelegate.viewController.godotView stopRendering];
+
 		if (get_main_loop()) {
 			get_main_loop()->notification(MainLoop::NOTIFICATION_WM_FOCUS_OUT);
 		}
-
-		[AppDelegate.viewController.godotView stopRendering];
 
 		if (native_video_is_playing()) {
 			native_video_focus_out();

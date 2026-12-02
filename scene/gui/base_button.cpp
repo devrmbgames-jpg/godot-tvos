@@ -146,7 +146,7 @@ void BaseButton::on_action_event(Ref<InputEvent> p_event) {
 		emit_signal("button_down");
 	}
 
-	if (status.press_attempt && status.pressing_inside) {
+	if (status.press_attempt && status.pressing_inside && !p_event->is_canceled()) {
 		if (toggle_mode) {
 			if ((p_event->is_pressed() && action_mode == ACTION_MODE_BUTTON_PRESS) || (!p_event->is_pressed() && action_mode == ACTION_MODE_BUTTON_RELEASE)) {
 				if (action_mode == ACTION_MODE_BUTTON_PRESS) {

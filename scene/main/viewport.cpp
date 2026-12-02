@@ -2017,7 +2017,7 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 		} else {
 			if (gui.drag_data.get_type() != Variant::NIL && mb->get_button_index() == BUTTON_LEFT) {
 				gui.drag_successful = false;
-				if (gui.mouse_over) {
+				if (gui.mouse_over && !mb->is_canceled()) {
 					Size2 pos = mpos;
 					pos = gui.focus_inv_xform.xform(pos);
 
@@ -2746,6 +2746,7 @@ void Viewport::_drop_mouse_focus() {
 			mb->set_global_position(c->get_local_mouse_position());
 			mb->set_button_index(i + 1);
 			mb->set_pressed(false);
+			mb->set_canceled(true);
 			c->call_multilevel(SceneStringNames::get_singleton()->_gui_input, mb);
 		}
 	}

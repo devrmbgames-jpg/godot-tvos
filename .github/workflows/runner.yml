@@ -1,5 +1,10 @@
 name: 🔗 GHA
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore:
+      # This branch has a dedicated iOS XCFramework build and input regression tests.
+      - freature/custom-godot-3-ios
+  pull_request:
 
 concurrency:
   group: ci-${{github.actor}}-${{github.head_ref || github.run_number}}-${{github.ref}}-runner

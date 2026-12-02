@@ -1,0 +1,14 @@
+; Headless regression project for the real InputDefault and GUI event path.
+config_version=4
+
+[application]
+config/name="iOS input lifecycle regression"
+
+[display]
+window/size/width=640
+window/size/height=360
+
+[input_devices]
+pointing/emulate_mouse_from_touch=true
+pointing/emulate_touch_from_mouse=false
+buffering/agile_event_flushing=false

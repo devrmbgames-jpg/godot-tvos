@@ -204,10 +204,14 @@ private:
 	void _axis_event(int p_device, int p_axis, float p_value);
 
 	void _parse_input_event_impl(const Ref<InputEvent> &p_event, bool p_is_emulated);
+	void _flush_buffered_events();
 
 	List<Ref<InputEvent>> buffered_events;
 	bool use_input_buffering;
 	bool use_accumulated_input;
+	int input_event_depth = 0;
+	bool flushing_buffered_events = false;
+	bool flush_requested = false;
 
 #ifdef DEBUG_ENABLED
 	Set<Ref<InputEvent>> frame_parsed_events;

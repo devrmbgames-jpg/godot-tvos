@@ -49,21 +49,21 @@ private:
 	static HashMap<String, void *> dynamic_symbol_lookup_table;
 	friend void register_dynamic_symbol(char *name, void *address);
 
-	VisualServer *visual_server;
+	VisualServer *visual_server = nullptr;
 
 	AudioDriverCoreAudio audio_driver;
 
-	iOS *ios;
+	iOS *ios = nullptr;
 
 	id tts = nullptr;
 
-	JoypadIPhone *joypad_iphone;
+	JoypadIPhone *joypad_iphone = nullptr;
 
-	MainLoop *main_loop;
+	MainLoop *main_loop = nullptr;
 
 	VideoMode video_mode;
 
-	EAGLContext *offscreen_gl_context;
+	EAGLContext *offscreen_gl_context = nil;
 
 	virtual int get_video_driver_count() const;
 	virtual const char *get_video_driver_name(int p_driver) const;
@@ -87,7 +87,8 @@ private:
 	String data_dir;
 	String cache_dir;
 
-	InputDefault *input;
+	InputDefault *input = nullptr;
+	bool input_ready = false;
 
 	int virtual_keyboard_height = 0;
 
@@ -103,7 +104,9 @@ public:
 
 	bool iterate();
 
-	void start();
+	bool start();
+	bool is_input_ready() const;
+	void flush_input_events();
 
 	virtual Error get_entropy(uint8_t *r_buffer, int p_bytes);
 

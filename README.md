@@ -1,5 +1,8 @@
 # Godot Engine
 
+> This branch contains Godot **3.6.3 iOS input fixes** and an XCFramework build workflow.
+> See [инструкция по исправлениям, сборке и подключению](README_IOS_RU.md).
+
 <p align="center">
   <a href="https://godotengine.org">
     <img src="logo_outlined.svg" width="400" alt="Godot Engine logo">

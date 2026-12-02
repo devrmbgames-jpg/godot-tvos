@@ -326,6 +326,7 @@ void InputDefault::_parse_input_event_impl(const Ref<InputEvent> &p_event, bool 
 	// This function does the final delivery of the input event to user land.
 	// Regardless where the event came from originally, this has to happen on the main thread.
 	DEV_ASSERT(Thread::get_caller_id() == Thread::get_main_id());
+	input_event_depth++;
 
 	// Notes on mouse-touch emulation:
 	// - Emulated mouse events are parsed, that is, re-routed to this method, so they make the same effects
@@ -530,6 +531,11 @@ void InputDefault::_parse_input_event_impl(const Ref<InputEvent> &p_event, bool 
 		_THREAD_SAFE_UNLOCK_
 		main_loop->input_event(p_event);
 		_THREAD_SAFE_LOCK_
+	}
+
+	input_event_depth--;
+	if (input_event_depth == 0 && flush_requested && !flushing_buffered_events) {
+		_flush_buffered_events();
 	}
 }
 
@@ -772,14 +778,31 @@ void InputDefault::parse_input_event(const Ref<InputEvent> &p_event) {
 		if (buffered_events.empty() || !buffered_events.back()->get()->accumulate(p_event)) {
 			buffered_events.push_back(p_event);
 		}
-	} else if (use_input_buffering) {
+	} else if (use_input_buffering || (input_event_depth > 0 && p_event->is_canceled())) {
 		buffered_events.push_back(p_event);
+		if (!use_input_buffering) {
+			// A cancellation raised by an emulated event must follow the
+			// complete original event, even when input buffering is disabled.
+			flush_requested = true;
+		}
 	} else {
 		_parse_input_event_impl(p_event, false);
 	}
 }
 void InputDefault::flush_buffered_events() {
 	_THREAD_SAFE_METHOD_
+	_flush_buffered_events();
+}
+
+void InputDefault::_flush_buffered_events() {
+	if (input_event_depth > 0 || flushing_buffered_events) {
+		// Input callbacks may pause the platform and request a flush. Finish
+		// the event and its mouse/touch emulation before draining later events.
+		flush_requested = true;
+		return;
+	}
+	flushing_buffered_events = true;
+	flush_requested = false;
 
 	while (buffered_events.front()) {
 		// The final delivery of the input event involves releasing the lock.
@@ -792,6 +815,8 @@ void InputDefault::flush_buffered_events() {
 
 		_parse_input_event_impl(e, false);
 	}
+	flushing_buffered_events = false;
+	flush_requested = false;
 }
 
 bool InputDefault::is_using_input_buffering() {

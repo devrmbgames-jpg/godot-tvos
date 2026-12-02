@@ -33,6 +33,7 @@ def get_opts():
             "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain",
         ),
         ("IPHONESDK", "Path to the iPhone SDK", ""),
+        BoolVariable("debug_symbols", "Build with debugging symbols", False),
         BoolVariable("ios_simulator", "Build for iOS Simulator", False),
         ("ios_triple", "Triple for ios toolchain", ""),
     ]
@@ -49,6 +50,9 @@ def configure(env):
 
     if env["target"].startswith("release"):
         env.Append(CPPDEFINES=[("NS_BLOCK_ASSERTIONS", 1)])
+        if env["debug_symbols"]:
+            # Keep DWARF in the static archive for the final app's dSYM.
+            env.Append(CCFLAGS=["-g2"])
         if env["optimize"] == "speed":  # optimize for speed (default)
             # `-O2` is more friendly to debuggers than `-O3`, leading to better crash backtraces
             # when using `target=release_debug`.
