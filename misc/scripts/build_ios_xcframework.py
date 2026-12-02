@@ -103,6 +103,48 @@ def validate_archive(path, architectures, platform):
     print("Validated %s: %s, %s, iOS %s, DWARF present" % (path.name, architectures, platform, MIN_IOS))
 
 
+def compile_plugin_hooks(directory, sdk, arch):
+    # The exporter writes these app-owned C++ hooks into dummy.cpp. Compile
+    # them separately with an explicit language and check the actual Mach-O
+    # symbols before spending time on the engine. Never add them to its archive.
+    source = directory / "dummy.cpp"
+    obj = directory / "dummy.o"
+    source.write_text(
+        '#include "platform/iphone/api/api.h"\n'
+        "void godot_ios_plugins_initialize() {}\n"
+        "void godot_ios_plugins_deinitialize() {}\n",
+        encoding="utf-8",
+    )
+    minimum = "-miphoneos-version-min=" if sdk == "iphoneos" else "-mios-simulator-version-min="
+    run(
+        "xcrun",
+        "--sdk",
+        sdk,
+        "clang++",
+        "-x",
+        "c++",
+        "-std=c++14",
+        "-c",
+        "-arch",
+        arch,
+        "-isysroot",
+        run("xcrun", "--sdk", sdk, "--show-sdk-path", capture=True),
+        minimum + MIN_IOS,
+        "-DIPHONE_ENABLED",
+        "-I",
+        ROOT,
+        source,
+        "-o",
+        obj,
+    )
+    symbols = {line.split()[-1] for line in run("xcrun", "nm", "-gU", obj, capture=True).splitlines() if line.split()}
+    expected = {"__Z28godot_ios_plugins_initializev", "__Z30godot_ios_plugins_deinitializev"}
+    if not expected.issubset(symbols):
+        raise RuntimeError("Wrong C++ ABI for temporary app hooks: " + str(sorted(symbols)))
+    print("Validated temporary app hook C++ ABI: %s/%s" % (sdk, arch), flush=True)
+    return obj
+
+
 def link_smoke_test(archive, sdk, arch):
     # Resolve the real engine entry point and Objective-C classes. This catches
     # incomplete archives and device/simulator mismatches without signing or
@@ -129,14 +171,7 @@ def link_smoke_test(archive, sdk, arch):
         "MediaPlayer",
     )
     with tempfile.TemporaryDirectory(prefix="godot-ios-link-") as temporary:
-        # The exporter writes these app-owned C++ hooks into dummy.cpp
-        # (platform/iphone/export/export.cpp). Match an export with no plugins;
-        # the stubs belong only to this temporary executable, never the archive.
-        plugin_hooks = Path(temporary) / "dummy.cpp"
-        plugin_hooks.write_text(
-            "void godot_ios_plugins_initialize() {}\nvoid godot_ios_plugins_deinitialize() {}\n",
-            encoding="utf-8",
-        )
+        plugin_hooks = compile_plugin_hooks(Path(temporary), sdk, arch)
         args = [
             "xcrun",
             "--sdk",
@@ -148,7 +183,7 @@ def link_smoke_test(archive, sdk, arch):
             run("xcrun", "--sdk", sdk, "--show-sdk-path", capture=True),
             minimum + MIN_IOS,
             "-Wl,-u,_main",
-            "-ObjC",
+            "-Wl,-ObjC",
             str(plugin_hooks),
             str(archive),
             "-lz",
@@ -177,6 +212,8 @@ def build(platform, arch):
     directory = OUTPUT / "slices" / ("godot-ios-slice-" + slice_id)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "BUILD_INFO.json").unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="godot-ios-preflight-") as temporary:
+        compile_plugin_hooks(Path(temporary), sdk, arch)
     commands = []
     checksums = {}
     for variant, target in VARIANTS.items():
